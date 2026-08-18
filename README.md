@@ -121,8 +121,9 @@ redesplegar.
 
 ## 5. Formulario de tableros (Apps Script)
 
-Permite agregar/editar tableros desde la propia web (botón "+ Agregar tablero" y "Editar" en
-cada popup), sin tocar el Sheet a mano. Como el sitio sigue siendo estático, quien "escribe" en
+Permite editar tableros ya existentes desde la propia web (botón "Editar" en cada popup), sin
+tocar el Sheet a mano — no se pueden crear tableros nuevos ni cambiar su ubicación (Lat/Lon)
+desde el formulario, solo el resto de los campos. Como el sitio sigue siendo estático, quien "escribe" en
 la planilla es un **Google Apps Script** gratuito vinculado al mismo Sheet — no hace falta
 darle acceso de Editor a cada persona: el script valida la identidad (contra Google) y el
 permiso (contra la hoja Roles, columnas `Capas_editables` y `Capas_inspeccion`) antes de guardar

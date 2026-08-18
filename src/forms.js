@@ -1,4 +1,3 @@
-import L from 'leaflet';
 import { CONFIG } from './config.js';
 import { toDisplayDate, displayDateToIso } from './dateUtils.js';
 import { compressImage } from './imageUtils.js';
@@ -29,22 +28,6 @@ const MAX_ORIGINAL_IMAGE_BYTES = 25 * 1024 * 1024;
 // tiene cada zona (Zona1 hasta 69, Zona2 hasta 53, Zona3 hasta 52). Si cambian los sectores,
 // actualizar acá y en Code.gs (MAX_SECTOR_BY_ZONA).
 const MAX_SECTOR_BY_ZONA = { 1: 69, 2: 53, 3: 52 };
-
-// La zona surge del primer dígito del código (formato XYYXX: X = zona) — no se elige a mano,
-// para que no se pueda cargar un tablero en una zona que no corresponde a su propio código.
-function zonaDefFromCodigo(codigo) {
-  const digit = String(codigo || '').trim().charAt(0);
-  return CONFIG.pointLayers.find((l) => l.id === `tableros_zona${digit}`) || null;
-}
-
-// A diferencia de parseFloat() (que corta en el primer carácter inválido sin tirar error:
-// parseFloat("-32,907190") da -32, no NaN), esto exige el formato completo con punto como
-// separador decimal. Sin esto, una coordenada tipeada/pegada con coma (común si el teclado o
-// el origen del copy-paste usan configuración regional en español) pasa la validación y queda
-// guardada mal en el Sheet, silenciosamente.
-function isValidCoordinate(value) {
-  return /^-?\d{1,3}(\.\d+)?$/.test(String(value || '').trim());
-}
 
 // El nombre del archivo (sin extensión) tiene que ser el código de tablero: 5 dígitos, el
 // primero 1/2/3 (zona), el sector (dígitos 2-3) dentro del rango real de esa zona, y además
@@ -119,27 +102,10 @@ function buildPanel() {
     <form class="tablero-form-body">
       <div class="tablero-form-error" hidden></div>
 
-      <label class="tablero-form-zona-field tablero-form-full-only">
-        Zona
-        <input type="text" class="tablero-form-zona-display" disabled />
-      </label>
-
       <label class="tablero-form-full-only">
         Código (Nombre)
         <input type="text" name="Nombre" required />
       </label>
-
-      <div class="tablero-form-latlon tablero-form-full-only">
-        <label>
-          Latitud
-          <input type="text" name="Lat" inputmode="decimal" required />
-        </label>
-        <label>
-          Longitud
-          <input type="text" name="Lon" inputmode="decimal" required />
-        </label>
-      </div>
-      <button type="button" class="tablero-form-pick tablero-form-full-only">Elegir ubicación en el mapa</button>
 
       <label class="tablero-form-full-only">
         Plano
@@ -214,12 +180,13 @@ function buildPanel() {
   return root;
 }
 
-export function initForms({ map, upsertTablero }) {
+export function initForms({ upsertTablero }) {
   let user = null;
   let editableZonaIds = new Set();
   let inspectableZonaIds = new Set();
-  let mode = 'create';
+  let mode = 'edit';
   let editingDef = null;
+  let editingRow = null;
 
   const panel = buildPanel();
   document.body.appendChild(panel);
@@ -227,12 +194,8 @@ export function initForms({ map, upsertTablero }) {
   const title = panel.querySelector('h2');
   const form = panel.querySelector('form');
   const errorBox = panel.querySelector('.tablero-form-error');
-  const zonaField = panel.querySelector('.tablero-form-zona-field');
-  const zonaDisplay = panel.querySelector('.tablero-form-zona-display');
   const nombreInput = panel.querySelector('input[name=Nombre]');
-  const latInput = panel.querySelector('input[name=Lat]');
-  const lonInput = panel.querySelector('input[name=Lon]');
-  const pickBtn = panel.querySelector('.tablero-form-pick');
+  nombreInput.disabled = true;
   const planoInput = panel.querySelector('input[name=Plano]');
   const planoFileInput = panel.querySelector('.tablero-form-plano-file');
   const planoStatus = panel.querySelector('.tablero-form-plano-status');
@@ -343,52 +306,15 @@ export function initForms({ map, upsertTablero }) {
 
   function closePanel() {
     panel.classList.remove('open');
-    cancelPick();
   }
 
   panel.querySelector('.tablero-form-close').addEventListener('click', closePanel);
   panel.querySelector('.tablero-form-cancel').addEventListener('click', closePanel);
 
-  // Mientras se está eligiendo ubicación, los marcadores de tableros no dejan pasar el clic
-  // al mapa (Leaflet no burbujea eventos de Marker por default) — con ~2200 tableros es fácil
-  // clickear encima de uno sin querer y que el clic le abra el popup a ese marcador en vez de
-  // registrarse como el punto elegido. Se desactivan sus eventos de mouse mientras se elige.
-  function cancelPick() {
-    map.off('click', handlePick);
-    pickBtn.textContent = 'Elegir ubicación en el mapa';
-    pickBtn.disabled = false;
-    const tablerosPane = map.getPane('tableros');
-    if (tablerosPane) tablerosPane.style.pointerEvents = '';
-  }
-
-  function handlePick(e) {
-    latInput.value = e.latlng.lat.toFixed(6);
-    lonInput.value = e.latlng.lng.toFixed(6);
-    cancelPick();
-  }
-
-  pickBtn.addEventListener('click', () => {
-    pickBtn.textContent = 'Hacé clic en el mapa…';
-    pickBtn.disabled = true;
-    const tablerosPane = map.getPane('tableros');
-    if (tablerosPane) tablerosPane.style.pointerEvents = 'none';
-    map.once('click', handlePick);
-  });
-
-  // Refleja en vivo la zona que va a resultar del código tipeado (ver zonaDefFromCodigo).
-  function updateZonaDisplay() {
-    const def = zonaDefFromCodigo(nombreInput.value);
-    if (def) {
-      zonaDisplay.value = def.label;
-    } else {
-      zonaDisplay.value = nombreInput.value.trim() ? 'Código inválido (tiene que empezar con 1, 2 o 3)' : '';
-    }
-  }
-  nombreInput.addEventListener('input', updateZonaDisplay);
-
   function openForm(opts) {
     mode = opts.mode;
-    editingDef = opts.def || null;
+    editingDef = opts.def;
+    editingRow = opts.row;
     hideError();
     form.reset();
     planoStatus.textContent = '';
@@ -402,39 +328,24 @@ export function initForms({ map, upsertTablero }) {
     // Code.gs, un inspector podría creer que los está editando aunque el guardado los ignore.
     panel.classList.toggle('inspect-mode', mode === 'inspect');
 
-    if (mode === 'create') {
-      title.textContent = 'Nuevo tablero';
-      zonaField.hidden = false;
-      nombreInput.disabled = false;
-      updateZonaDisplay();
-    } else {
-      title.textContent = mode === 'inspect' ? `Inspección — Tablero ${opts.row.Nombre}` : `Editar tablero ${opts.row.Nombre}`;
-      zonaField.hidden = true;
-      nombreInput.value = opts.row.Nombre || '';
-      nombreInput.disabled = true;
-      latInput.value = opts.row.Lat || '';
-      lonInput.value = opts.row.Lon || '';
-      planoInput.value = opts.row.Plano || '';
-      fotoExtInput.value = opts.row['Foto Externa'] || '';
-      fotoIntInput.value = opts.row['Foto Interna'] || '';
-      for (const f of FIELDS) {
-        const input = form.querySelector(`[name="${CSS.escape(f.key)}"]`);
-        if (!input) continue;
-        if (f.type === 'checkbox') {
-          input.checked = /^(TRUE|SI|SÍ|1)$/i.test((opts.row[f.key] || '').trim());
-        } else if (f.type === 'date') {
-          input.value = toDisplayDate(opts.row[f.key]);
-        } else {
-          input.value = opts.row[f.key] || '';
-        }
+    title.textContent = mode === 'inspect' ? `Inspección — Tablero ${opts.row.Nombre}` : `Editar tablero ${opts.row.Nombre}`;
+    nombreInput.value = opts.row.Nombre || '';
+    planoInput.value = opts.row.Plano || '';
+    fotoExtInput.value = opts.row['Foto Externa'] || '';
+    fotoIntInput.value = opts.row['Foto Interna'] || '';
+    for (const f of FIELDS) {
+      const input = form.querySelector(`[name="${CSS.escape(f.key)}"]`);
+      if (!input) continue;
+      if (f.type === 'checkbox') {
+        input.checked = /^(TRUE|SI|SÍ|1)$/i.test((opts.row[f.key] || '').trim());
+      } else if (f.type === 'date') {
+        input.value = toDisplayDate(opts.row[f.key]);
+      } else {
+        input.value = opts.row[f.key] || '';
       }
     }
 
     panel.classList.add('open');
-  }
-
-  function openCreateForm() {
-    openForm({ mode: 'create' });
   }
 
   function openEditForm(def, row, marker, accessMode) {
@@ -463,12 +374,12 @@ export function initForms({ map, upsertTablero }) {
     e.preventDefault();
     hideError();
 
-    const def = mode === 'create' ? zonaDefFromCodigo(nombreInput.value.trim()) : editingDef;
+    const def = editingDef;
     const zonaId = def?.id;
     const data = {
       Nombre: nombreInput.value.trim(),
-      Lat: latInput.value.trim(),
-      Lon: lonInput.value.trim(),
+      Lat: editingRow?.Lat || '',
+      Lon: editingRow?.Lon || '',
       Plano: planoInput.value.trim(),
       'Foto Externa': fotoExtInput.value.trim(),
       'Foto Interna': fotoIntInput.value.trim(),
@@ -487,24 +398,12 @@ export function initForms({ map, upsertTablero }) {
       data['Última Inspección'] = iso;
     }
 
-    if (!data.Nombre || !data.Lat || !data.Lon) {
-      showError('Completá código, latitud y longitud.');
-      return;
-    }
-    if (!def) {
-      showError('El código tiene que empezar con 1, 2 o 3 (zona).');
-      return;
-    }
-    if (mode === 'create' && !editableZonaIds.has(def.id)) {
-      showError(`No tenés permiso para crear tableros en la ${def.label}.`);
+    if (!data.Nombre) {
+      showError('Falta el código del tablero.');
       return;
     }
     if (mode === 'inspect' && !inspectableZonaIds.has(def.id) && !editableZonaIds.has(def.id)) {
       showError(`No tenés permiso para registrar inspecciones en la ${def.label}.`);
-      return;
-    }
-    if (!isValidCoordinate(data.Lat) || !isValidCoordinate(data.Lon)) {
-      showError('Latitud/longitud inválidas — usá punto como separador decimal (ej. "-32.907190"), no coma.');
       return;
     }
     if (!user?.token) {
@@ -585,29 +484,11 @@ export function initForms({ map, upsertTablero }) {
     }
   });
 
-  const AddButton = L.Control.extend({
-    options: { position: 'bottomright' },
-    onAdd() {
-      const btn = el('button', 'add-tablero-btn', '+ Agregar tablero');
-      btn.type = 'button';
-      L.DomEvent.disableClickPropagation(btn);
-      btn.addEventListener('click', openCreateForm);
-      return btn;
-    },
-  });
-  const addControl = new AddButton().addTo(map);
-
-  function updateAddButtonVisibility() {
-    addControl.getContainer().style.display = editableZonaIds.size > 0 ? '' : 'none';
-  }
-  updateAddButtonVisibility();
-
   // Llamado desde main.js cada vez que cambia el login.
   function setAuthState(newUser, newEditableZonaIds, newInspectableZonaIds) {
     user = newUser;
     editableZonaIds = newEditableZonaIds;
     inspectableZonaIds = newInspectableZonaIds || new Set();
-    updateAddButtonVisibility();
   }
 
   return { setAuthState, openEditForm };
