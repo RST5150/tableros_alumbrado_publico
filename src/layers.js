@@ -302,31 +302,44 @@ export async function buildMap(allowedIds, onEditRequest) {
   });
   new LayersPanelsToggle().addTo(map);
 
-  // Solo mapas base gratuitos, sin API key (CartoDB y Esri World Imagery tienen términos de
-  // "uso liviano" — no pensados para tráfico masivo, pero de sobra para esta app interna).
+  // Solo mapas base gratuitos, sin API key (Esri tiene términos de "uso liviano" — no pensado
+  // para tráfico masivo, pero de sobra para esta app interna). Antes Claro/Voyager/Oscuro y el
+  // overlay de nombres usaban CartoDB (basemaps.cartocdn.com), pero CARTO dejó de servir esos
+  // tiles sin cuenta — ahora devuelven un tile de aviso "API KEY REQUIRED" en vez del mapa.
+  // Se reemplazaron por el mismo proveedor que ya se usaba para Satelital (Esri ArcGIS Online),
+  // que sigue siendo gratis sin key. Los "Canvas" (gris claro/oscuro) no traen etiquetas propias
+  // — por eso van combinados con su capa "Reference" correspondiente vía L.layerGroup.
+  const esriAttribution =
+    'Tiles &copy; <a href="https://www.esri.com">Esri</a>';
   const baseLayers = {
     Callejero: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       maxZoom: 20,
     }),
-    Claro: L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-      subdomains: 'abcd',
-      maxZoom: 20,
-    }),
-    Voyager: L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-      subdomains: 'abcd',
-      maxZoom: 20,
-    }),
-    Oscuro: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-      subdomains: 'abcd',
-      maxZoom: 20,
-    }),
+    Claro: L.layerGroup([
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        { attribution: esriAttribution, maxZoom: 16 }
+      ),
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+        { attribution: esriAttribution, maxZoom: 16 }
+      ),
+    ]),
+    Voyager: L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      { attribution: esriAttribution, maxZoom: 19 }
+    ),
+    Oscuro: L.layerGroup([
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        { attribution: esriAttribution, maxZoom: 16 }
+      ),
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+        { attribution: esriAttribution, maxZoom: 16 }
+      ),
+    ]),
     Topográfico: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
       attribution:
         'Map data: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM | Map style: &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)',
@@ -344,24 +357,23 @@ export async function buildMap(allowedIds, onEditRequest) {
   };
 
   // Overlay transparente de nombres de calles/lugares para combinar con Satelital (esa capa,
-  // al ser solo fotos aéreas, no trae ningún texto). El de Esri (Reference/World_Boundaries_
-  // and_Places) casi no tiene datos cargados en esta zona — se usa en cambio el "solo etiquetas"
-  // de CartoDB (mismo proveedor que Claro/Voyager/Oscuro), que sí incluye nombres de calle.
+  // al ser solo fotos aéreas, no trae ningún texto). Antes usaba el "solo etiquetas" de CartoDB
+  // (mismo proveedor que Claro/Voyager/Oscuro), pero CARTO dejó de servirlo sin API key (ver
+  // comentario en baseLayers más arriba) — se reemplazó por Esri (Reference/World_Boundaries_
+  // and_Places). Antes se había descartado por tener poca cobertura en esta zona puntual, pero
+  // sigue siendo mejor que un tile roto; si hace falta más detalle habría que sumar una API key.
   // Pane propia (no la pane de tiles compartida con el mapa base) para poder oscurecer el
-  // texto con un filtro CSS sin afectar la imagen satelital de abajo — CartoDB no ofrece una
-  // variante de "solo etiquetas" con un tono más oscuro ya hecho.
+  // texto con un filtro CSS sin afectar la imagen satelital de abajo.
   map.createPane('streetLabels');
   map.getPane('streetLabels').style.zIndex = 450;
   map.getPane('streetLabels').style.filter = 'brightness(0.7) contrast(1.15)';
 
   const streetLabelsOverlay = L.tileLayer(
-    'https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png',
+    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
     {
       pane: 'streetLabels',
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-      subdomains: 'abcd',
-      maxZoom: 20,
+      attribution: esriAttribution,
+      maxZoom: 19,
     }
   );
 
