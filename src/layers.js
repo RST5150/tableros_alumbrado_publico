@@ -316,28 +316,31 @@ export async function buildMap(allowedIds, onEditRequest) {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       maxZoom: 20,
     }),
+    // maxNativeZoom: 16 porque las Canvas de Esri no tienen tiles propios más cerca que eso —
+    // pasado ese nivel Leaflet estira el último tile en vez de frenar el zoom (mismo recurso que
+    // ya usa Topográfico más abajo con OpenTopoMap).
     Claro: L.layerGroup([
       L.tileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-        { attribution: esriAttribution, maxZoom: 16 }
+        { attribution: esriAttribution, maxZoom: 20, maxNativeZoom: 16 }
       ),
       L.tileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-        { attribution: esriAttribution, maxZoom: 16 }
+        { attribution: esriAttribution, maxZoom: 20, maxNativeZoom: 16 }
       ),
     ]),
     Voyager: L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-      { attribution: esriAttribution, maxZoom: 19 }
+      { attribution: esriAttribution, maxZoom: 20, maxNativeZoom: 19 }
     ),
     Oscuro: L.layerGroup([
       L.tileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-        { attribution: esriAttribution, maxZoom: 16 }
+        { attribution: esriAttribution, maxZoom: 20, maxNativeZoom: 16 }
       ),
       L.tileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-        { attribution: esriAttribution, maxZoom: 16 }
+        { attribution: esriAttribution, maxZoom: 20, maxNativeZoom: 16 }
       ),
     ]),
     Topográfico: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
