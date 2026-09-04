@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Imprimir Subzonas y Sectores</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font: 14px/1.4 system-ui, 'Segoe UI', Roboto, sans-serif;
+        background: #e5e7eb;
+      }
+      #toolbar {
+        position: sticky;
+        top: 0;
+        background: #0f172a;
+        color: #fff;
+        padding: 12px 16px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        /* Los paneles internos de Leaflet (tiles, controles) usan z-index propios de hasta
+           ~1000 dentro de su propio contexto de apilado — sin ponerle uno más alto acá, al
+           scrollear terminan tapando este header sticky. */
+        z-index: 2000;
+      }
+      #toolbar h1 {
+        font-size: 16px;
+        margin: 0;
+        font-weight: 600;
+      }
+      #toolbar button {
+        padding: 8px 16px;
+        border-radius: 6px;
+        border: none;
+        background: #2563eb;
+        color: #fff;
+        font-weight: 600;
+        cursor: pointer;
+        font: inherit;
+      }
+      #toolbar button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      #progress {
+        font-size: 13px;
+        color: #cbd5e1;
+      }
+      #selector {
+        padding: 7px 10px;
+        border-radius: 6px;
+        border: none;
+        font: inherit;
+        max-width: 260px;
+      }
+      /* Antes era display:flex — pero page-break-after (más abajo) no funciona en Chrome/Edge
+         cuando el elemento es hijo de un contenedor flex, y eso hacía que las 197 hojas
+         quedaran todas apretadas en una sola página física al imprimir/guardar PDF. Con
+         bloque normal, cada .print-page se centra sola por margin:auto (tiene ancho fijo). */
+      #pages {
+        padding: 20px;
+      }
+      .print-page {
+        background: #fff;
+        box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+        width: 210mm;
+        height: 297mm;
+        padding: 12mm;
+        margin: 0 auto 24px;
+        display: flex;
+        flex-direction: column;
+      }
+      .print-page h2 {
+        margin: 0 0 8px;
+        font-size: 20px;
+      }
+      .print-page .map {
+        flex: 1;
+        border: 1px solid #ccc;
+        background: #f3f4f6;
+        position: relative;
+        z-index: 0;
+      }
+      .print-page[hidden] {
+        display: none !important;
+      }
+
+      @media print {
+        #toolbar {
+          display: none;
+        }
+        #pages {
+          padding: 0;
+          background: #fff;
+        }
+        .print-page {
+          box-shadow: none;
+          margin: 0;
+          page-break-after: always;
+          break-after: page;
+        }
+        @page {
+          size: A4 portrait;
+          /* Sin margen acá: .print-page ya mide 210x297mm completos (el tamaño físico de la
+             hoja) con su propio padding de 12mm haciendo de margen visual. Pedirle ADEMÁS un
+             margen a @page dejaba el área imprimible más chica que la hoja, y el navegador
+             achicaba/deformaba todo (incluidos los tiles del mapa) para que entrara. */
+          margin: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="toolbar">
+      <h1>Imprimir Subzonas y Sectores</h1>
+      <select id="selector">
+        <option value="">Imprimir todas</option>
+      </select>
+      <button id="gen-btn" type="button">Generar mapas</button>
+      <button id="print-btn" type="button">Imprimir / Guardar PDF</button>
+      <span id="progress">Elegí una del selector, o "Generar mapas" para las 197.</span>
+    </div>
+    <div id="pages"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+      // Leaflet posiciona los tiles con transform:translate3d (CSS 3D) para que paneé/zoomee
+      // fluido en pantalla — pero Chrome/Edge tienen un bug conocido donde ese contenido
+      // desaparece al imprimir/guardar PDF (el polígono, que no usa transform, sí se imprimía
+      // bien). Estos mapas no se mueven (dragging/zoom deshabilitados), así que no hace falta
+      // esa optimización: se la desactiva para que los tiles se posicionen con top/left común,
+      // que Chrome sí imprime.
+      L.Browser.any3d = false;
+
+      // Generado por tools/build-imprimir.mjs a partir de public/data/subzonas.geojson y
+      // public/data/sectores.geojson — no editar estas dos constantes a mano, correr de nuevo
+      // el script si cambian los polígonos.
+      const SUBZONAS = __SUBZONAS_JSON__;
+      const SECTORES = __SECTORES_JSON__;
+
+      // OpenStreetMap directo (mismo que "Callejero" en el mapa principal) — sin API key. Se
+      // probó primero con Voyager (CartoDB), pero su capa gratuita rechazó los pedidos
+      // ("API key required") apenas se generaron los ~3500 tiles de las 197 hojas de una.
+      const TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+      const TILE_OPTIONS = { maxZoom: 19, attribution: '&copy; OpenStreetMap' };
+
+      function itemsFrom(geojson, kind) {
+        return geojson.features.map((feature) => ({
+          kind,
+          feature,
+          name: feature.properties.name || '',
+          zona: feature.properties.Zona ?? 0,
+        }));
+      }
+
+      const items = [
+        ...itemsFrom(SUBZONAS, 'Subzona').sort((a, b) => a.zona - b.zona || a.name.localeCompare(b.name)),
+        ...itemsFrom(SECTORES, 'Sector').sort(
+          (a, b) =>
+            a.zona - b.zona ||
+            String(a.feature.properties['Sub Zona'] || '').localeCompare(String(b.feature.properties['Sub Zona'] || '')) ||
+            (a.feature.properties.Sector || 0) - (b.feature.properties.Sector || 0)
+        ),
+      ];
+
+      const pagesEl = document.getElementById('pages');
+      const progressEl = document.getElementById('progress');
+      const genBtn = document.getElementById('gen-btn');
+      const printBtn = document.getElementById('print-btn');
+      const selectorEl = document.getElementById('selector');
+
+      // Arma las 197 hojas de una (livianas: son solo <div>, todavía sin mapa adentro) para
+      // que se pueda ver la lista completa mientras se van generando los mapas de a lotes.
+      // `title` queda guardado en el entry (no solo en el <h2>) para reusarlo en el selector.
+      const mapEntries = items.map((item, i) => {
+        // El "name" de los sectores ya viene como "Sector N (subzona)" (ver sample real de
+        // sectores.geojson), pero el de las subzonas es solo el código ("1A") — por eso acá se
+        // antepone "Subzona" en un caso y en el otro no, para no duplicar la palabra.
+        const title = item.kind === 'Subzona' ? `Subzona ${item.name}` : item.name;
+        const page = document.createElement('div');
+        page.className = 'print-page';
+        const h2 = document.createElement('h2');
+        h2.textContent = title;
+        const mapDiv = document.createElement('div');
+        mapDiv.className = 'map';
+        mapDiv.id = 'map-' + i;
+        page.appendChild(h2);
+        page.appendChild(mapDiv);
+        pagesEl.appendChild(page);
+        return { id: mapDiv.id, item, title, page, generated: false };
+      });
+
+      // Selector con las 197 opciones agrupadas, para imprimir una sola sin tener que generar
+      // (ni esperar) las demás.
+      const subzonaGroup = document.createElement('optgroup');
+      subzonaGroup.label = 'Subzonas';
+      const sectorGroup = document.createElement('optgroup');
+      sectorGroup.label = 'Sectores';
+      mapEntries.forEach((entry, i) => {
+        const option = document.createElement('option');
+        option.value = String(i);
+        option.textContent = entry.title;
+        (entry.item.kind === 'Subzona' ? subzonaGroup : sectorGroup).appendChild(option);
+      });
+      selectorEl.appendChild(subzonaGroup);
+      selectorEl.appendChild(sectorGroup);
+
+      // Inicializa un mapa Leaflet de solo lectura (sin controles/interacción, es para
+      // imprimir) recortado a los límites del polígono, y resuelve la promesa cuando terminan
+      // de cargar los tiles visibles (o a los 6s, para que un tile que nunca carga no cuelgue
+      // el lote entero). L.map() no se puede llamar dos veces sobre el mismo contenedor
+      // (tira error) — si ya se generó (por el selector o por un lote anterior), no hace nada.
+      function initOne(entry) {
+        if (entry.generated) return Promise.resolve();
+        entry.generated = true;
+        return new Promise((resolve) => {
+          const map = L.map(entry.id, {
+            zoomControl: false,
+            attributionControl: false,
+            dragging: false,
+            scrollWheelZoom: false,
+            doubleClickZoom: false,
+            boxZoom: false,
+            keyboard: false,
+            tap: false,
+          });
+          const tiles = L.tileLayer(TILE_URL, TILE_OPTIONS);
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            resolve();
+          };
+          tiles.on('load', finish);
+          setTimeout(finish, 6000);
+          tiles.addTo(map);
+
+          const style = {
+            color: entry.item.feature.properties.color || '#2563eb',
+            weight: 3,
+            fillColor: entry.item.feature.properties.fillColor || entry.item.feature.properties.color || '#2563eb',
+            fillOpacity: 0.25,
+          };
+          const layer = L.geoJSON(entry.item.feature, { style }).addTo(map);
+          // Sin zoom extra: el contorno completo del polígono siempre tiene que entrar en la
+          // hoja, para cualquier subzona o sector.
+          map.fitBounds(layer.getBounds(), { padding: [20, 20] });
+          // Se guarda para poder invalidateSize() justo antes de imprimir (ver 'beforeprint'
+          // más abajo) — el layout de impresión puede recalcular el tamaño/posición real del
+          // contenedor distinto al de pantalla, y sin este refresco los tiles quedan
+          // posicionados donde Leaflet los calculó originalmente, no donde termina el div.
+          entry.map = map;
+        });
+      }
+
+      function showOnly(index) {
+        mapEntries.forEach((entry, i) => {
+          entry.page.hidden = index !== null && i !== index;
+        });
+      }
+
+      async function generar() {
+        genBtn.disabled = true;
+        selectorEl.value = '';
+        showOnly(null);
+        // OSM pide explícitamente no golpear su servidor con descargas masivas automatizadas
+        // (Tile Usage Policy) — lotes chicos y pausas más largas que las de CartoDB, para no
+        // arriesgarse a que bloqueen la IP si se corre esto seguido.
+        const BATCH = 4;
+        let done = 0;
+        for (let i = 0; i < mapEntries.length; i += BATCH) {
+          const batch = mapEntries.slice(i, i + BATCH);
+          await Promise.all(batch.map(initOne));
+          done += batch.length;
+          progressEl.textContent = `Generando mapas: ${done}/${mapEntries.length}`;
+          await new Promise((r) => setTimeout(r, 700));
+        }
+        genBtn.disabled = false;
+        progressEl.textContent = `Listo: ${mapEntries.length} mapas generados. Usá "Imprimir / Guardar PDF" (o Ctrl+P).`;
+      }
+
+      // Elegir una del selector: muestra/genera solo esa hoja (no las 197), para poder
+      // imprimirla al toque sin esperar el resto.
+      selectorEl.addEventListener('change', async () => {
+        if (selectorEl.value === '') {
+          showOnly(null);
+          progressEl.textContent = 'Elegí una del selector, o "Generar mapas" para las 197.';
+          return;
+        }
+        const index = Number(selectorEl.value);
+        showOnly(index);
+        const entry = mapEntries[index];
+        progressEl.textContent = `Generando "${entry.title}"…`;
+        await initOne(entry);
+        progressEl.textContent = `Listo: "${entry.title}". Usá "Imprimir / Guardar PDF" (o Ctrl+P).`;
+      });
+
+      genBtn.addEventListener('click', generar);
+      // Fuerza a Leaflet a remedir cada mapa justo antes de imprimir — el layout de impresión
+      // puede quedar con otro tamaño/posición real que el de pantalla, y sin esto los tiles se
+      // quedan donde se calcularon originalmente (aparecen "corridos" en el PDF). Se engancha
+      // a 'beforeprint' (por si se usa Ctrl+P directo) además del botón.
+      function refreshMapsForPrint() {
+        mapEntries.forEach((entry) => {
+          if (entry.map) entry.map.invalidateSize();
+        });
+      }
+      window.addEventListener('beforeprint', refreshMapsForPrint);
+      printBtn.addEventListener('click', () => {
+        refreshMapsForPrint();
+        window.print();
+      });
+    </script>
+  </body>
+</html>
