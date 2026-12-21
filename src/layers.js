@@ -3,6 +3,7 @@ import Papa from 'papaparse';
 import { CONFIG } from './config.js';
 import { toDisplayDate } from './dateUtils.js';
 import { escapeHtml } from './escapeHtml.js';
+import { showNotice, hideNotice } from './notice.js';
 
 const isUrl = (v) => /^https?:\/\//i.test(v || '');
 
@@ -265,7 +266,7 @@ function initGeolocation(map) {
 // la visibilidad cuando cambian los permisos (login/logout).
 // `onEditRequest(def, row, marker, mode)` se llama al apretar el botón del popup de un
 // tablero, con mode 'edit' o 'inspect' según qué botón se haya mostrado (ver pointPopupHtml).
-export async function buildMap(allowedIds, onEditRequest) {
+export function buildMap(allowedIds, onEditRequest) {
   const map = L.map('map').setView(CONFIG.mapCenter, CONFIG.mapZoom);
   const prefs = loadPrefs();
 
@@ -437,24 +438,17 @@ export async function buildMap(allowedIds, onEditRequest) {
     ...CONFIG.pointLayers.map((d) => ({ ...d, kind: 'point' })),
   ];
 
-  const entries = await Promise.all(
-    allDefs.map(async (def) => {
-      try {
-        const layer = def.kind === 'polygon' ? await loadPolygonLayer(def) : await loadPointLayer(def, getAccess);
-        return { def, layer };
-      } catch (err) {
-        console.error(`Error cargando capa "${def.id}":`, err);
-        return null;
-      }
-    })
-  );
-
-  const loaded = entries.filter(Boolean);
+  // Capas ya descargadas. Se van sumando a medida que llegan (ver loadLayers, al final).
+  const loaded = [];
+  const failed = new Set();
+  let currentIds = allowedIds;
 
   // Dos cuadros separados: uno para Zonas/Subzonas/Sectores y otro para los Tableros (este
   // primero, el toggle "Mostrar referencias" queda apilado después/abajo de los dos — ver
   // dónde se agrega tablerosControl más abajo).
-  const polygonControl = L.control.layers(null, null, { collapsed: false }).addTo(map);
+  // sortFunction: las capas llegan en cualquier orden, pero se listan en el de CONFIG.
+  const layersControlOptions = { collapsed: false, sortLayers: true, sortFunction: (a, b) => a.order - b.order };
+  const polygonControl = L.control.layers(null, null, layersControlOptions).addTo(map);
 
   // Guarda qué capas tilda/destilda el usuario a mano, para restaurarlo en la próxima visita
   // (pisa el defaultVisible de CONFIG la primera vez que esa capa está disponible).
@@ -471,6 +465,7 @@ export async function buildMap(allowedIds, onEditRequest) {
   const registered = new Set();
 
   function applyVisibility(ids) {
+    currentIds = ids;
     for (const { def, layer } of loaded) {
       const isAllowed = ids.has(def.id);
       if (isAllowed && !registered.has(def.id)) {
@@ -490,6 +485,37 @@ export async function buildMap(allowedIds, onEditRequest) {
     applyLabelsVisibility();
     updateTablerosControlVisibility();
     applyTelegestionFilter();
+    updateLoadErrorNotice();
+  }
+
+  // Solo se avisa de las capas que este usuario debería estar viendo.
+  function updateLoadErrorNotice() {
+    const labels = allDefs.filter((d) => failed.has(d.id) && currentIds.has(d.id)).map((d) => d.label);
+    if (!labels.length) return hideNotice('layers');
+    showNotice('layers', `No se pudo cargar: ${labels.join(', ')}.`);
+  }
+
+  async function loadLayer(def) {
+    try {
+      const layer = def.kind === 'polygon' ? await loadPolygonLayer(def) : await loadPointLayer(def, getAccess);
+      layer.order = allDefs.indexOf(def);
+      return { def, layer };
+    } catch (err) {
+      console.error(`Error cargando capa "${def.id}":`, err);
+      failed.add(def.id);
+      return null;
+    }
+  }
+
+  // Los polígonos entran todos juntos (así se apilan siempre en el mismo orden) y cada zona de
+  // tableros apenas llega su planilla, sin esperar a las demás.
+  function loadLayers() {
+    const add = (entries) => {
+      loaded.push(...entries.filter(Boolean).sort((a, b) => a.layer.order - b.layer.order));
+      applyVisibility(currentIds);
+    };
+    Promise.all(allDefs.filter((d) => d.kind === 'polygon').map(loadLayer)).then(add);
+    for (const def of allDefs.filter((d) => d.kind === 'point')) loadLayer(def).then((entry) => add([entry]));
   }
 
   // Números de tablero: solo se muestran a partir de cierto zoom (con el mapa alejado, ~2200
@@ -619,7 +645,7 @@ export async function buildMap(allowedIds, onEditRequest) {
   // Se agrega antes que el toggle "Mostrar referencias" para que el cuadro de Tableros quede
   // apilado arriba de ese toggle (Leaflet apila los controles de una misma esquina en el orden
   // en que se van agregando al mapa).
-  const tablerosControl = L.control.layers(null, null, { collapsed: false }).addTo(map);
+  const tablerosControl = L.control.layers(null, null, layersControlOptions).addTo(map);
   const controlFor = (def) => (def.kind === 'polygon' ? polygonControl : tablerosControl);
 
   // El filtro de Telegestión se agrega antes que "Mostrar referencias" para quedar apilado
@@ -706,5 +732,6 @@ export async function buildMap(allowedIds, onEditRequest) {
   }
 
   applyVisibility(allowedIds);
+  loadLayers();
   return { map, applyVisibility, getSearchableTableros, setEditableZonaIds, setInspectableZonaIds, upsertTablero };
 }

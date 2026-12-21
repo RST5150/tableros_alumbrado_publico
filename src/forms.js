@@ -19,6 +19,11 @@ const FIELDS = [
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 
+// Límites de espera del Apps Script. Subir un archivo con mala señal (una foto desde la calle)
+// puede tardar bastante más que guardar los datos del tablero.
+const SAVE_TIMEOUT_MS = 30 * 1000;
+const UPLOAD_TIMEOUT_MS = 2 * 60 * 1000;
+
 // Límite del archivo original de una foto, antes de comprimir (ver imageUtils.js). Mucho más
 // alto que MAX_UPLOAD_BYTES porque una foto de celular sin comprimir entra sin problema acá —
 // es solo para no dejar que el navegador intente procesar algo absurdamente pesado.
@@ -360,11 +365,11 @@ export function initForms({ upsertTablero }) {
 
   // El script arma el nombre final (código + _ext/_int) solo, a partir de zona/nombre/tipo —
   // no hace falta que el archivo que se sube ya se llame así.
-  async function uploadFoto(file, tipo, zonaId, nombre, timeoutMs) {
+  async function uploadFoto(file, tipo, zonaId, nombre) {
     const fileData = await fileToBase64(file);
     const json = await postToScript(
       { idToken: user.token, action: 'uploadFoto', zona: zonaId, nombre, tipo, fileName: file.name, mimeType: file.type, fileData },
-      timeoutMs
+      UPLOAD_TIMEOUT_MS
     );
     if (!json.ok) throw new Error(json.error || 'No se pudo subir la foto.');
     return json.url;
@@ -416,10 +421,8 @@ export function initForms({ upsertTablero }) {
     }
 
     saveBtn.disabled = true;
-    // Apps Script puede tardar (o directamente no responder si el deploy quedó mal
-    // configurado); sin este límite, un fetch que nunca resuelve deja el botón trabado para
-    // siempre y sin ningún error visible.
-    const timeoutMs = 20000;
+    // postToScript siempre lleva un límite: Apps Script puede no responder (ej. deploy mal
+    // configurado) y sin él el botón quedaría trabado para siempre y sin error visible.
     try {
       const planoFile = planoFileInput.files[0];
       if (planoFile) {
@@ -435,7 +438,7 @@ export function initForms({ upsertTablero }) {
             mimeType: planoFile.type,
             fileData,
           },
-          timeoutMs
+          UPLOAD_TIMEOUT_MS
         );
         if (!uploadJson.ok) throw new Error(uploadJson.error || 'No se pudo subir el plano.');
         data.Plano = uploadJson.url;
@@ -448,7 +451,7 @@ export function initForms({ upsertTablero }) {
         }
         if (!fotoExtState.file) throw new Error('No se pudo procesar la foto externa, elegí otra.');
         saveBtn.textContent = 'Subiendo foto externa…';
-        data['Foto Externa'] = await uploadFoto(fotoExtState.file, 'ext', zonaId, data.Nombre, timeoutMs);
+        data['Foto Externa'] = await uploadFoto(fotoExtState.file, 'ext', zonaId, data.Nombre);
       }
 
       if (fotoIntFileInput.files[0]) {
@@ -458,7 +461,7 @@ export function initForms({ upsertTablero }) {
         }
         if (!fotoIntState.file) throw new Error('No se pudo procesar la foto interna, elegí otra.');
         saveBtn.textContent = 'Subiendo foto interna…';
-        data['Foto Interna'] = await uploadFoto(fotoIntState.file, 'int', zonaId, data.Nombre, timeoutMs);
+        data['Foto Interna'] = await uploadFoto(fotoIntState.file, 'int', zonaId, data.Nombre);
       }
 
       saveBtn.textContent = 'Guardando…';
@@ -468,13 +471,13 @@ export function initForms({ upsertTablero }) {
       // Última Inspección/fotos, aunque `data` (por cómo se arma arriba) venga con la fila
       // completa: la restricción real de qué columnas se graban vive del lado del servidor.
       const action = mode === 'edit' ? 'update' : mode === 'inspect' ? 'inspect' : mode;
-      const json = await postToScript({ idToken: user.token, action, zona: zonaId, data }, timeoutMs);
+      const json = await postToScript({ idToken: user.token, action, zona: zonaId, data }, SAVE_TIMEOUT_MS);
       if (!json.ok) throw new Error(json.error || 'No se pudo guardar.');
       upsertTablero(def, data);
       closePanel();
     } catch (err) {
       if (err.name === 'AbortError') {
-        showError('El Apps Script no respondió a tiempo. Revisá que el deploy esté activo (ver README) y probá de nuevo.');
+        showError('El servidor tardó demasiado en responder. Revisá la conexión y tocá "Guardar" de nuevo.');
       } else {
         showError(err.message || 'Error de red al guardar.');
       }

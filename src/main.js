@@ -5,8 +5,9 @@ import { buildMap } from './layers.js';
 import { initSearch } from './search.js';
 import { initForms } from './forms.js';
 import { initKonamiCode } from './easterEgg.js';
+import { showNotice, hideNotice } from './notice.js';
 
-async function main() {
+function main() {
   initKonamiCode();
 
   // buildMap necesita un callback de "editar" al crearse, pero ese callback vive en forms.js,
@@ -15,7 +16,7 @@ async function main() {
   // que forms.js ya existe.
   let handleEditRequest = () => {};
   const { map, applyVisibility, getSearchableTableros, setEditableZonaIds, setInspectableZonaIds, upsertTablero } =
-    await buildMap(allowedLayerIds(null, new Map()), (def, row, marker, mode) =>
+    buildMap(allowedLayerIds(null, new Map()), (def, row, marker, mode) =>
       handleEditRequest(def, row, marker, mode)
     );
 
@@ -24,14 +25,26 @@ async function main() {
   handleEditRequest = forms.openEditForm;
 
   const auth = initAuth(async (user) => {
-    const roles = user ? await auth.fetchRoles() : new Map();
+    let roles = new Map();
+    let rolesFailed = false;
+    hideNotice('roles');
+    if (user) {
+      try {
+        roles = await auth.fetchRoles();
+      } catch (err) {
+        console.error('Error cargando permisos:', err);
+        rolesFailed = true;
+        showNotice('roles', 'No se pudieron cargar tus permisos.');
+      }
+    }
     applyVisibility(allowedLayerIds(user, roles));
     const editable = editableLayerIds(user, roles);
     const inspectable = inspectableLayerIds(user, roles);
     setEditableZonaIds(editable);
     setInspectableZonaIds(inspectable);
     forms.setAuthState(user, editable, inspectable);
-    if (hasNoPermissions(user, roles)) notifyNoAccess(user);
+    // Si la hoja no se pudo leer no se sabe si tiene permisos: no hay que avisar de un alta.
+    if (!rolesFailed && hasNoPermissions(user, roles)) notifyNoAccess(user);
   });
 }
 

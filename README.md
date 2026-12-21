@@ -10,26 +10,21 @@ datos editables desde Google Sheets/Drive, y capas visibles según el rol de cad
   `pnpm shp-convert` a partir de los shapefiles de QGIS (3 zonas, 23 subzonas, 174 sectores),
   reproyectados a lat/lon y conservando el color de cada una. Cambian poco, así que quedan
   versionados en el repo (ver "Actualizar límites..." más abajo para regenerarlos).
-- **Tableros Zona 1/2/3** (puntos): se leen en vivo desde hojas de Google Sheets publicadas
-  como CSV. Así el equipo edita ubicaciones/datos desde Drive sin tocar código. **Por ahora**
-  `src/config.js` apunta a `public/local-data/*.csv`, que son los datos reales ya convertidos
-  (831 + 760 + 610 tableros) pero todavía no migrados a una planilla — ver "Privacidad
-  mientras tanto" más abajo y el paso 2 para completar la migración.
-- **Roles**: hoja "Roles" (Email, Capas_permitidas) también publicada como CSV. Al iniciar
+- **Tableros Zona 1/2/3** (puntos, ~2200): se leen en vivo desde hojas de Google Sheets
+  publicadas como CSV (URLs en `src/config.js`). El equipo edita los datos desde Drive o desde
+  el formulario de la web, sin tocar código. El mapa se muestra enseguida y cada zona aparece
+  apenas llega su planilla.
+- **Roles**: hoja "Roles" (ver columnas en el paso 2) también publicada como CSV. Al iniciar
   sesión con Google, la app matchea el email contra esa hoja y solo muestra las capas
   permitidas. Seguridad "simple" (como se acordó): la interfaz oculta lo no permitido, pero
   los CSV publicados son accesibles por URL directa — no usar para datos sensibles.
 
-## ⚠️ Privacidad mientras tanto
+## ⚠️ Privacidad
 
-El repo es **público**, así que `public/local-data/tableros_zona*.csv` (direcciones reales de
-~2200 tableros) está en `.gitignore` — existe en tu disco para poder probar en local, pero
-**no se sube** a GitHub ni queda en el sitio publicado. Resultado: hasta que migres a Google
-Sheets (paso 2) y pegues las URLs reales en `src/config.js`, el sitio publicado va a mostrar
-Zonas/Subzonas/Sectores pero **no** los Tableros (la capa intenta cargar y falla en silencio,
-sin romper el resto del mapa). Una vez migrado a Sheets, las URLs publicadas ahí sí son
-públicas por diseño (es la forma más simple que se eligió) — si eso no es aceptable, avisame y
-lo pasamos a un esquema con backend que valide accesos.
+El repo y el sitio son **públicos**, y las URLs de los CSV publicados (tableros y Roles,
+incluidos los emails) están en `src/config.js`: cualquiera que las tenga puede leerlos. Es la
+forma más simple que se eligió; si no es aceptable, habría que pasar a un esquema con backend
+que valide accesos.
 
 ## Desarrollo local
 
@@ -40,8 +35,7 @@ pnpm dev
 
 Abre `http://localhost:5173`. Sin login vas a ver solo Zonas/Subzonas/Sectores (capas
 públicas); los Tableros aparecen al iniciar sesión con un email que tenga permisos en la hoja
-de Roles (mientras no haya Google Client ID configurado, no se puede iniciar sesión — ver
-paso 3).
+de Roles.
 
 ## 1. Regenerar los datos desde My Maps (si cambian los KMZ)
 
@@ -60,6 +54,9 @@ nuevo (por cambios en el mapa):
    `scripts/output/tableros_zona*.csv` (para importar a Sheets en el paso 2).
 
 ## 2. Migrar los tableros a un Google Sheet editable
+
+> Ya está hecho (planilla "Mapa de Tableros - Datos"). Queda como referencia por si hay que
+> armarla de nuevo.
 
 1. Creá una planilla nueva en Drive, por ejemplo "Mapa de Tableros - Datos".
 2. Por cada `scripts/output/tableros_zona*.csv` (o los que ya están en
@@ -80,7 +77,7 @@ nuevo (por cambios en el mapa):
    | jefe.fiscalizacion@tuempresa.com | * | * | |
 
    `Capas_permitidas` controla qué ve cada quien en el mapa; `Capas_editables` (independiente)
-   controla quién puede crear/editar tableros desde el formulario completo — se puede ver una
+   controla quién puede editar tableros desde el formulario completo — se puede ver una
    zona sin poder tocarla (fila del medio: la ve pero no la edita del todo). `Capas_inspeccion`
    (también independiente) da un formulario reducido, solo para cargar Última Inspección y
    fotos en tableros ya existentes — pensado para quien sale a inspeccionar en la calle y no
@@ -183,16 +180,15 @@ Drive), que es donde ya se venían guardando:
    Cloudinary para verlo) → Guardar.
 3. Sin ese paso, subir una foto da el error "Falta configurar CLOUDINARY_API_SECRET...".
 
-**Nota**: al guardar, el tablero aparece en el mapa al instante (no espera al Sheet), pero el
+**Nota**: al guardar, el cambio se ve en el mapa al instante (no espera al Sheet), pero el
 CSV publicado que ven el resto de los usuarios puede tardar unos minutos en reflejar el cambio
 — es el cacheo propio de "Publicar en la web" de Google Sheets, no algo que se pueda evitar
 desde acá.
 
-**Historial (quién cambió qué)**: cada alta o edición hecha desde el formulario queda
+**Historial (quién cambió qué)**: cada edición o inspección hecha desde el formulario queda
 registrada en una hoja **Historial** del mismo Sheet maestro, con columnas `Fecha, Email, Zona,
 Tablero, Acción, Cambios` — en una edición, `Cambios` lista solo los campos que efectivamente
-cambiaron (ej. `Responsable: "Juan" -> "Pedro"; Última Inspección: "" -> "2026-07-30"`); en un
-alta, lista los campos con los que se creó el tablero. La hoja se crea sola la primera vez que
+cambiaron (ej. `Responsable: "Juan" -> "Pedro"; Última Inspección: "" -> "2026-07-30"`). La hoja se crea sola la primera vez que
 hace falta (no requiere ningún paso manual), y al no publicarse como CSV, solo la ve quien
 tenga acceso de Editor/Viewer al Sheet real (no queda expuesta en el sitio público). Si ya
 tenías el Apps Script instalado de antes, hay que actualizar `Code.gs` con la versión de este
@@ -242,7 +238,7 @@ Editá la hoja "Roles" del Google Sheet: una fila por persona.
   `tableros_zona2`, `tableros_zona3`, o `*` para todo). Zonas/Subzonas/Sectores son públicas
   por defecto (ver `publicLayerIds` en `src/config.js`) — se puede cambiar eso si en algún
   momento también se quieren restringir.
-- `Capas_editables`: cuáles de las capas de tableros puede crear/editar desde el formulario
+- `Capas_editables`: cuáles de las capas de tableros puede editar desde el formulario
   completo (independiente de lo anterior — ver paso 5). Los polígonos no son editables desde la web.
 - `Capas_inspeccion`: cuáles de las capas de tableros puede tocar desde el formulario reducido
   (solo Última Inspección y fotos, en tableros ya existentes — no puede crear ni editar el

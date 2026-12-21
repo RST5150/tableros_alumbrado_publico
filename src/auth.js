@@ -63,6 +63,7 @@ function parseCapas(value) {
 
 async function fetchRoles() {
   const res = await fetch(CONFIG.rolesCsvUrl);
+  if (!res.ok) throw new Error(`No se pudo cargar la hoja Roles (${res.status})`);
   const text = await res.text();
   const { data } = Papa.parse(text, { header: true, skipEmptyLines: true });
   const roles = new Map();
