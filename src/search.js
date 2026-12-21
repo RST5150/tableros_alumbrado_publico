@@ -1,4 +1,5 @@
 import L from 'leaflet';
+import { escapeHtml } from './escapeHtml.js';
 
 const MAX_RESULTS = 8;
 const SEARCH_ICON = `<svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg>`;
@@ -23,12 +24,6 @@ const GEOCODE_DEBOUNCE_MS = 450;
 const GEOCODE_MIN_CHARS = 4;
 const GEOCODE_BIAS = 'Rosario, Santa Fe, Argentina';
 
-// A diferencia de los datos de los CSV (curados por el equipo), display_name viene de OSM sin
-// pasar por nadie de acá: se escapa antes de insertarlo como HTML en el desplegable.
-function escapeHtml(str) {
-  return str.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
 async function geocodeAddress(query) {
   const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&q=${encodeURIComponent(`${query}, ${GEOCODE_BIAS}`)}`;
   try {
@@ -39,7 +34,7 @@ async function geocodeAddress(query) {
     if (!hit) return null;
     return {
       kind: 'address',
-      label: escapeHtml(hit.display_name.split(',').slice(0, 3).join(',')),
+      label: hit.display_name.split(',').slice(0, 3).join(','),
       lat: parseFloat(hit.lat),
       lon: parseFloat(hit.lon),
     };
@@ -122,8 +117,8 @@ export function initSearch(map, getSearchableTableros) {
       .map((m, i) => {
         const { title, subtitle } = resultLabel(m);
         return `<li data-index="${i}" class="${i === activeIndex ? 'active' : ''}">
-          <span class="map-search-result-title">${title}</span>
-          ${subtitle ? `<span class="map-search-result-subtitle">${subtitle}</span>` : ''}
+          <span class="map-search-result-title">${escapeHtml(title)}</span>
+          ${subtitle ? `<span class="map-search-result-subtitle">${escapeHtml(subtitle)}</span>` : ''}
         </li>`;
       })
       .join('');

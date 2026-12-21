@@ -2,6 +2,7 @@ import L from 'leaflet';
 import Papa from 'papaparse';
 import { CONFIG } from './config.js';
 import { toDisplayDate } from './dateUtils.js';
+import { escapeHtml } from './escapeHtml.js';
 
 const isUrl = (v) => /^https?:\/\//i.test(v || '');
 
@@ -45,28 +46,29 @@ function pointPopupHtml(row, access) {
   const inspeccionado = toDisplayDate(row['Última Inspección']);
   const telegestionado = isTelegestionTrue(row);
   const dir = direccion(row);
+  const link = (url, text) => `<a href="${escapeHtml(url)}" target="_blank" rel="noopener">${text}</a>`;
   const extraRows = [
-    ['Tipo', row.Tipo],
-    ['Clasificación', row['Clasificación']],
-    ['Ubicación', row['Tipo de ubicación']],
-    ['Responsable', row.Responsable],
-    ...(isUrl(row.Plano) ? [['Plano', `<a href="${row.Plano}" target="_blank" rel="noopener">Ver plano</a>`]] : []),
-    ...(isUrl(row['Foto Externa']) ? [['Foto ext.', `<a href="${row['Foto Externa']}" target="_blank" rel="noopener">Ver foto</a>`]] : []),
-    ...(isUrl(row['Foto Interna']) ? [['Foto int.', `<a href="${row['Foto Interna']}" target="_blank" rel="noopener">Ver foto</a>`]] : []),
+    ['Tipo', escapeHtml(row.Tipo)],
+    ['Clasificación', escapeHtml(row['Clasificación'])],
+    ['Ubicación', escapeHtml(row['Tipo de ubicación'])],
+    ['Responsable', escapeHtml(row.Responsable)],
+    ...(isUrl(row.Plano) ? [['Plano', link(row.Plano, 'Ver plano')]] : []),
+    ...(isUrl(row['Foto Externa']) ? [['Foto ext.', link(row['Foto Externa'], 'Ver foto')]] : []),
+    ...(isUrl(row['Foto Interna']) ? [['Foto int.', link(row['Foto Interna'], 'Ver foto')]] : []),
   ].filter(([, v]) => v);
 
   return `
     <div class="tablero-popup">
-      <h3>Tablero ${row.Nombre || 'sin código'}</h3>
+      <h3>Tablero ${escapeHtml(row.Nombre || 'sin código')}</h3>
       <div class="tablero-popup-badges">
         <span class="estado-badge ${telegestionado ? 'estado-ok' : 'estado-info'}">
           ${telegestionado ? 'Telegestionado' : 'Sin Telegestión'}
         </span>
         <span class="estado-badge ${inspeccionado ? 'estado-ok' : 'estado-pendiente'}">
-          ${inspeccionado ? `Inspeccionado: ${inspeccionado}` : 'Sin inspección registrada'}
+          ${inspeccionado ? `Inspeccionado: ${escapeHtml(inspeccionado)}` : 'Sin inspección registrada'}
         </span>
       </div>
-      ${dir ? `<p>${dir}</p>` : ''}
+      ${dir ? `<p>${escapeHtml(dir)}</p>` : ''}
       <dl>
         ${extraRows.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join('')}
       </dl>
@@ -115,7 +117,7 @@ function buildTableroMarker(row, def, getAccess) {
   // si no con ~2200 tableros el mapa quedaría ilegible de entrada. En mobile ni se bindea:
   // con ~2200 tooltips (aunque cerrados) el dispositivo se ralentiza mucho.
   if (row.Nombre && !isMobileDevice()) {
-    marker.bindTooltip(row.Nombre, { permanent: true, direction: 'top', offset: [0, -12], className: 'tablero-label' });
+    marker.bindTooltip(escapeHtml(row.Nombre), { permanent: true, direction: 'top', offset: [0, -12], className: 'tablero-label' });
     marker.closeTooltip();
   }
   marker.tableroRow = row;
