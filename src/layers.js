@@ -113,13 +113,6 @@ function buildTableroMarker(row, def, getAccess) {
   // Función (no string fija): así el popup se recalcula cada vez que se abre y refleja el
   // permiso de edición vigente en ese momento, aunque haya cambiado desde que se cargó la capa.
   marker.bindPopup(() => pointPopupHtml(marker.tableroRow, getAccess(def.id)));
-  // Empieza cerrado: se abre solo por encima de cierto zoom (ver applyTableroLabelsVisibility),
-  // si no con ~2200 tableros el mapa quedaría ilegible de entrada. En mobile ni se bindea:
-  // con ~2200 tooltips (aunque cerrados) el dispositivo se ralentiza mucho.
-  if (row.Nombre && !isMobileDevice()) {
-    marker.bindTooltip(escapeHtml(row.Nombre), { permanent: true, direction: 'top', offset: [0, -12], className: 'tablero-label' });
-    marker.closeTooltip();
-  }
   marker.tableroRow = row;
   marker.tableroDireccion = direccion(row);
   marker.tableroDef = def;
@@ -501,20 +494,35 @@ export async function buildMap(allowedIds, onEditRequest) {
 
   // Números de tablero: solo se muestran a partir de cierto zoom (con el mapa alejado, ~2200
   // etiquetas superpuestas serían ilegibles), y solo si "Mostrar referencias" está tildado
-  // (ver labelsVisible más abajo). Se recalcula al hacer zoom.
+  // (ver labelsVisible más abajo). Se recalcula al mover o hacer zoom.
+  //
+  // La etiqueta se crea recién cuando el tablero entra en pantalla y se destruye al salir: un
+  // tooltip permanente por cada uno de los ~2200 marcadores, aunque se cierre enseguida, tarda
+  // varios segundos en crearse y traba la página. En mobile no hay etiquetas.
   const TABLERO_LABEL_MIN_ZOOM = 17;
   function applyTableroLabelsVisibility() {
+    if (isMobileDevice()) return;
     const show = labelsVisible && map.getZoom() >= TABLERO_LABEL_MIN_ZOOM;
+    const bounds = map.getBounds().pad(0.2);
     for (const { def, layer } of loaded) {
       if (def.kind !== 'point') continue;
-      layer.eachLayer((marker) => (show ? marker.openTooltip() : marker.closeTooltip()));
+      layer.eachLayer((marker) => {
+        const nombre = marker.tableroRow.Nombre;
+        const wanted = show && nombre && map.hasLayer(layer) && bounds.contains(marker.getLatLng());
+        if (wanted && !marker.getTooltip()) {
+          marker.bindTooltip(escapeHtml(nombre), { permanent: true, direction: 'top', offset: [0, -12], className: 'tablero-label' });
+        } else if (!wanted && marker.getTooltip()) {
+          marker.unbindTooltip();
+        }
+      });
     }
   }
   // 'moveend' (no solo 'zoomend'): con zoom por rueda del mouse, mientras la animación de zoom
   // está en curso (map._animatingZoom) Leaflet puede pisar los open/closeTooltip que se llamen
   // en ese lapso al resetear las panes; recién con la animación terminada el estado queda firme.
   // 'moveend' se dispara siempre después de que termina, así que sirve de red de seguridad.
-  map.on('zoomend moveend', applyTableroLabelsVisibility);
+  // 'overlayadd': al tildar una zona de tableros hay que etiquetar sin esperar a que se mueva.
+  map.on('zoomend moveend overlayadd', applyTableroLabelsVisibility);
 
   // Referencias de zonas/subzonas/sectores: cada una aparece a partir de su propio zoom mínimo
   // (zonas no tiene piso, son pocas y se leen bien alejado; subzonas y sectores son más chicos
