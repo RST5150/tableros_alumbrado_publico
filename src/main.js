@@ -21,7 +21,7 @@ function main() {
     );
 
   initSearch(map, getSearchableTableros);
-  const forms = initForms({ upsertTablero });
+  const forms = initForms({ map, upsertTablero });
   handleEditRequest = forms.openEditForm;
 
   const auth = initAuth(async (user) => {

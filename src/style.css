@@ -422,7 +422,8 @@ body {
   cursor: pointer;
 }
 
-/* Panel lateral para editar un tablero. Fijo a la derecha (no tapa todo el mapa). */
+/* Panel lateral para editar un tablero. Fijo a la derecha (no tapa todo el mapa) para que
+   "Elegir ubicación en el mapa" se pueda usar sin cerrar el formulario. */
 .tablero-form-panel {
   position: fixed;
   top: 0;
@@ -559,6 +560,38 @@ body {
   cursor: pointer;
   font-size: 14px;
   line-height: 1;
+}
+
+.tablero-form-latlon {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.tablero-form-latlon input {
+  min-width: 0;
+  width: 100%;
+}
+
+.tablero-form-pick {
+  padding: 6px 8px;
+  border: 1px dashed var(--accent);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#map.picking-location,
+#map.picking-location .leaflet-interactive {
+  cursor: crosshair;
+}
+
+/* Sobre cada ícono, no sobre la pane: Leaflet les pone `pointer-events: auto` propio, que pisa
+   lo que herede de un contenedor. */
+#map.picking-location .leaflet-tableros-pane * {
+  pointer-events: none !important;
 }
 
 .tablero-form-plano-upload {

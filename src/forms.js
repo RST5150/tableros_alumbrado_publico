@@ -34,6 +34,13 @@ const MAX_ORIGINAL_IMAGE_BYTES = 25 * 1024 * 1024;
 // actualizar acá y en Code.gs (MAX_SECTOR_BY_ZONA).
 const MAX_SECTOR_BY_ZONA = { 1: 69, 2: 53, 3: 52 };
 
+// A diferencia de parseFloat() (que corta en el primer carácter inválido sin tirar error:
+// parseFloat("-32,907190") da -32, no NaN), esto exige el formato completo con punto como
+// separador decimal, igual que assertValidCoordinate en Code.gs.
+function isValidCoordinate(value) {
+  return /^-?\d{1,3}(\.\d+)?$/.test(value);
+}
+
 // El nombre del archivo (sin extensión) tiene que ser el código de tablero: 5 dígitos, el
 // primero 1/2/3 (zona), el sector (dígitos 2-3) dentro del rango real de esa zona, y además
 // coincidir con el código del tablero que se está creando/editando — así se sube tal cual
@@ -112,6 +119,18 @@ function buildPanel() {
         <input type="text" name="Nombre" required />
       </label>
 
+      <div class="tablero-form-latlon tablero-form-full-only">
+        <label>
+          Latitud
+          <input type="text" name="Lat" inputmode="decimal" />
+        </label>
+        <label>
+          Longitud
+          <input type="text" name="Lon" inputmode="decimal" />
+        </label>
+      </div>
+      <button type="button" class="tablero-form-pick tablero-form-full-only">Elegir ubicación en el mapa</button>
+
       <label class="tablero-form-full-only">
         Plano
         <input type="text" name="Plano" placeholder="Link (o subí un archivo abajo)" />
@@ -185,13 +204,12 @@ function buildPanel() {
   return root;
 }
 
-export function initForms({ upsertTablero }) {
+export function initForms({ map, upsertTablero }) {
   let user = null;
   let editableZonaIds = new Set();
   let inspectableZonaIds = new Set();
   let mode = 'edit';
   let editingDef = null;
-  let editingRow = null;
 
   const panel = buildPanel();
   document.body.appendChild(panel);
@@ -201,6 +219,9 @@ export function initForms({ upsertTablero }) {
   const errorBox = panel.querySelector('.tablero-form-error');
   const nombreInput = panel.querySelector('input[name=Nombre]');
   nombreInput.disabled = true;
+  const latInput = panel.querySelector('input[name=Lat]');
+  const lonInput = panel.querySelector('input[name=Lon]');
+  const pickBtn = panel.querySelector('.tablero-form-pick');
   const planoInput = panel.querySelector('input[name=Plano]');
   const planoFileInput = panel.querySelector('.tablero-form-plano-file');
   const planoStatus = panel.querySelector('.tablero-form-plano-status');
@@ -311,15 +332,44 @@ export function initForms({ upsertTablero }) {
 
   function closePanel() {
     panel.classList.remove('open');
+    cancelPick();
   }
 
   panel.querySelector('.tablero-form-close').addEventListener('click', closePanel);
   panel.querySelector('.tablero-form-cancel').addEventListener('click', closePanel);
 
+  // Mientras se elige la ubicación, los marcadores de tableros no dejan pasar el clic al mapa
+  // (Leaflet no burbujea los eventos de Marker) y con ~2200 es fácil tocar uno sin querer: se
+  // desactivan sus eventos de mouse hasta que se elija el punto.
+  function setTablerosClickable(clickable) {
+    map.getContainer().classList.toggle('picking-location', !clickable);
+  }
+
+  function cancelPick() {
+    map.off('click', handlePick);
+    pickBtn.textContent = 'Elegir ubicación en el mapa';
+    pickBtn.disabled = false;
+    setTablerosClickable(true);
+  }
+
+  function handlePick(e) {
+    latInput.value = e.latlng.lat.toFixed(6);
+    lonInput.value = e.latlng.lng.toFixed(6);
+    cancelPick();
+  }
+
+  pickBtn.addEventListener('click', () => {
+    pickBtn.textContent = 'Tocá el lugar en el mapa…';
+    pickBtn.disabled = true;
+    setTablerosClickable(false);
+    map.closePopup();
+    map.once('click', handlePick);
+  });
+
   function openForm(opts) {
+    cancelPick();
     mode = opts.mode;
     editingDef = opts.def;
-    editingRow = opts.row;
     hideError();
     form.reset();
     planoStatus.textContent = '';
@@ -335,6 +385,8 @@ export function initForms({ upsertTablero }) {
 
     title.textContent = mode === 'inspect' ? `Inspección — Tablero ${opts.row.Nombre}` : `Editar tablero ${opts.row.Nombre}`;
     nombreInput.value = opts.row.Nombre || '';
+    latInput.value = opts.row.Lat || '';
+    lonInput.value = opts.row.Lon || '';
     planoInput.value = opts.row.Plano || '';
     fotoExtInput.value = opts.row['Foto Externa'] || '';
     fotoIntInput.value = opts.row['Foto Interna'] || '';
@@ -383,8 +435,8 @@ export function initForms({ upsertTablero }) {
     const zonaId = def?.id;
     const data = {
       Nombre: nombreInput.value.trim(),
-      Lat: editingRow?.Lat || '',
-      Lon: editingRow?.Lon || '',
+      Lat: latInput.value.trim(),
+      Lon: lonInput.value.trim(),
       Plano: planoInput.value.trim(),
       'Foto Externa': fotoExtInput.value.trim(),
       'Foto Interna': fotoIntInput.value.trim(),
@@ -405,6 +457,10 @@ export function initForms({ upsertTablero }) {
 
     if (!data.Nombre) {
       showError('Falta el código del tablero.');
+      return;
+    }
+    if (mode === 'edit' && !(isValidCoordinate(data.Lat) && isValidCoordinate(data.Lon))) {
+      showError('Latitud y longitud tienen que ser números con punto decimal (ej. -32.937881).');
       return;
     }
     if (mode === 'inspect' && !inspectableZonaIds.has(def.id) && !editableZonaIds.has(def.id)) {
